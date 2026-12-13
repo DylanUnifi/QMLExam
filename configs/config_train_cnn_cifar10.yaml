@@ -15,7 +15,11 @@ training:
   learning_rate: 0.001
   kfold: 3
   early_stopping: 15
-  scheduler: "none"
+  scheduler: "plateau"
+  scheduler_params:
+    factor: 0.5
+    patience: 2
+    min_lr: 1.0e-6
 
 checkpoint:
   save_dir: "checkpoints"

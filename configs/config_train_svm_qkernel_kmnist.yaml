@@ -17,13 +17,12 @@ qkernel:
   use_gpu: true
   use_pca: true
   pca_components: 6
+  angle_scale: 1.5708
   max_samples: 2000
   C: 2.0
   kernel_workers: 16
   # --- Nouveaux paramètres pour le kernel semi-apprenable ---
   trainable_kernel: true
-  opt_steps: 5
-  opt_lr: 0.05
 
 checkpoint:
   save_dir: "checkpoints"

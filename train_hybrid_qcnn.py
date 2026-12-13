@@ -12,7 +12,8 @@ from tqdm import tqdm, trange
 import wandb
 
 from models.hybrid_qcnn import HybridQCNNBinaryClassifier
-from utils.checkpoint import save_checkpoint, safe_load_checkpoint
+from utils.checkpoint import save_checkpoint, load_checkpoint, resolve_run_dir
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 from utils.early_stopping import EarlyStopping
 from utils.metrics import log_metrics
 from data_loader.utils import load_dataset_by_name
@@ -25,7 +26,9 @@ def run_train_hybrid_qcnn(config):
     dataset_name = config["dataset"]["name"]
     base_exp_name = config.get("experiment_name", "default_exp")
     EXPERIMENT_NAME = f"{dataset_name}_{base_exp_name}"
-    SAVE_DIR = os.path.join("engine/checkpoints", "hybrid_qcnn", EXPERIMENT_NAME)
+    BASE_SAVE_DIR = os.path.join("engine/checkpoints", "hybrid_qcnn", EXPERIMENT_NAME)
+    RESUME = config.get("training", {}).get("resume", False)
+    SAVE_DIR = resolve_run_dir(BASE_SAVE_DIR, resume=RESUME)
     CHECKPOINT_DIR = os.path.join(SAVE_DIR, "folds")
 
     if torch.cuda.is_available():
@@ -46,7 +49,8 @@ def run_train_hybrid_qcnn(config):
     LR = config["training"]["learning_rate"]
     KFOLD = config["training"]["kfold"]
     PATIENCE = config["training"]["early_stopping"]
-    SCHEDULER_TYPE = config.get("scheduler", None)
+    SCHEDULER_TYPE = config["training"].get("scheduler", "none")
+    SCHEDULER_PARAMS = config["training"].get("scheduler_params", {})
     IN_CHANNELS = config['model']['in_channels']
     MODEL_HIDDEN_SIZES = config['model'].get('hidden_sizes', [])
     MODEL_CONV_CHANNELS = config['model'].get('conv_channels', None)
@@ -117,18 +121,21 @@ def run_train_hybrid_qcnn(config):
             hidden_sizes=MODEL_HIDDEN_SIZES,
         ).to(DEVICE)
         optimizer = optim.Adam(model.parameters(), lr=LR)
-        scheduler = get_scheduler(optimizer, SCHEDULER_TYPE)
+        scheduler = get_scheduler(optimizer, SCHEDULER_TYPE, SCHEDULER_PARAMS)
         criterion = nn.BCELoss()
 
         start_epoch = 0
-        try:
-            model, optimizer, start_epoch = safe_load_checkpoint(model, optimizer, CHECKPOINT_DIR, fold)
-            print(f"Resuming from epoch {start_epoch}")
-        except FileNotFoundError:
-            print("No checkpoint found, starting from scratch")
+        best_f1, best_epoch = -1.0, 0
+        if RESUME:
+            try:
+                model, optimizer, start_epoch, best_f1 = load_checkpoint(
+                    model, optimizer, CHECKPOINT_DIR, fold, map_location=DEVICE
+                )
+                print(f"Resuming from epoch {start_epoch} (best_f1={best_f1:.4f})")
+            except FileNotFoundError:
+                print("No checkpoint found, starting from scratch")
 
         loss_history, f1_history = [], []
-        best_f1, best_epoch = 0, 0
         stopped_early = False
 
         for epoch in trange(start_epoch, EPOCHS, desc=f"[Fold {fold}] Hybrid QCNN Training"):
@@ -208,7 +215,10 @@ def run_train_hybrid_qcnn(config):
                 break
 
             if scheduler:
-                scheduler.step()
+                if isinstance(scheduler, ReduceLROnPlateau):
+                    scheduler.step(f1)
+                else:
+                    scheduler.step()
 
         save_plots(fold, loss_history, f1_history, os.path.join(SAVE_DIR, "plots"))
         writer.close()
@@ -219,7 +229,7 @@ def run_train_hybrid_qcnn(config):
         if test_dataset is not None:
             print(f"[Fold {fold}] Loading best model and evaluating on test set...")
             try:
-                model, _, _ = safe_load_checkpoint(model, optimizer, CHECKPOINT_DIR, fold)
+                model, _, _, _ = load_checkpoint(model, None, CHECKPOINT_DIR, fold, map_location=DEVICE)
             except FileNotFoundError:
                 print(f"[Fold {fold}] Aucun checkpoint trouvé; évaluation du test set annulée pour ce fold.")
                 continue

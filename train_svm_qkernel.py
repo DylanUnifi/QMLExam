@@ -7,7 +7,7 @@ import pennylane as qml
 from joblib import Parallel, delayed
 from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay, balanced_accuracy_score, roc_auc_score
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
 from sklearn.svm import SVC
 from tqdm.auto import tqdm
 import torch
@@ -19,107 +19,95 @@ from utils.metrics import log_metrics
 import wandb
 
 
-# --- BLOCK 1: Version corrigée de build_kernel_fn (lignes 28-69) ---
-
-def build_kernel_fn(n_wires: int, n_layers: int, rotation: str = "Y", device_name: str = "default.qubit", theta=None):
-    register_a = list(range(n_wires))
-    register_b = list(range(n_wires, 2 * n_wires))
-    ancilla = 2 * n_wires
-    dev = qml.device(device_name, wires=2 * n_wires + 1)
-    
-    # Initialize theta (2 paramètres globaux pour l'exemple)
-    if theta is None:
-        theta = np.zeros(2)
-
-    def _embed_and_entangle(x, wires, theta_val):
-        
-        # Encodes les données
+def _embed_and_entangle(x, wires, n_layers, rotation, theta_val):
+    qml.AngleEmbedding(x, wires=wires, rotation=rotation)
+    for _ in range(n_layers):
+        for i, w in enumerate(wires):
+            qml.CZ(wires=[w, wires[(i + 1) % len(wires)]])
+        for w in wires:
+            qml.RY(theta_val, wires=w)
         qml.AngleEmbedding(x, wires=wires, rotation=rotation)
-        
-        for _ in range(n_layers):
-            # Couche d'Entrelacement
-            for i, w in enumerate(wires):
-                qml.CZ(wires=[w, wires[(i + 1) % len(wires)]])
-            
-            # --- Rotation Globale Trainable (appliquée à chaque wire individuellement) ---
-            for w in wires:
-                qml.RY(theta_val, wires=w) # <-- C'EST LA LIGNE CORRECTE
-            # -------------------------------------------------------------------------
-            
-            # Ré-Encodage des données (comme dans le circuit d'origine)
-            qml.AngleEmbedding(x, wires=wires, rotation=rotation)
+
+
+def build_state_fn(n_wires: int, n_layers: int, rotation: str = "Y", device_name: str = "default.qubit", theta: float = 0.0):
+    """Build a PennyLane QNode returning the normalized state vector |psi(x)>."""
+    wires = list(range(n_wires))
+    dev = qml.device(device_name, wires=n_wires)
+    theta_val = float(theta)
 
     @qml.qnode(dev)
-    def swap_test_kernel(x, y, theta):
-        # theta[0] pour le premier registre (x), theta[1] pour le second (y)
-        _embed_and_entangle(x, register_a, theta[0]) 
-        _embed_and_entangle(y, register_b, theta[1])
+    def state_qnode(x):
+        _embed_and_entangle(x, wires, n_layers, rotation, theta_val)
+        return qml.state()
 
-        qml.Hadamard(wires=ancilla)
-        for i in range(n_wires):
-            qml.CSWAP(wires=[ancilla, register_a[i], register_b[i]])
-        qml.Hadamard(wires=ancilla)
+    return state_qnode
 
-        return qml.expval(qml.Projector([0], wires=ancilla))
 
-    def fidelity_kernel(x, y):
-        prob_zero = swap_test_kernel(x, y, theta) 
-        return 2 * prob_zero - 1
+def compute_statevectors(X, state_fn, desc: str = ""):
+    iterator = X
+    if desc:
+        iterator = tqdm(X, desc=desc)
+    states = [np.asarray(state_fn(x), dtype=np.complex128) for x in iterator]
+    return np.vstack(states)
 
-    return fidelity_kernel
-# --- FIN BLOCK 1 CORRIGÉ ---
 
-# --- Fonction d'optimisation du Kernel Alignment ---
-def optimize_theta_alignment(X, y, kernel_builder, n_layers, steps=5, lr=0.05, desc="Optimizing Theta"):
-    # Initialisation de theta (deux paramètres globaux pour une stabilité maximale)
-    theta = np.random.uniform(-np.pi, np.pi, size=2) # Nous utilisons 2 paramètres globaux
+def compute_kernel_matrix(X_left, X_right, state_fn, desc: str = ""):
+    """Compute fidelity kernel matrix K_ij = |<psi(x_i)|psi(x_j)>|^2 via state vectors."""
+    same = X_left is X_right
+    S_left = compute_statevectors(X_left, state_fn, desc=desc)
+    S_right = S_left if same else compute_statevectors(X_right, state_fn, desc=f"{desc} (ref)" if desc else "")
+    overlaps = S_left @ S_right.conj().T
+    K = np.abs(overlaps) ** 2
+    if same:
+        K = 0.5 * (K + K.T)
+        np.fill_diagonal(K, 1.0)
+    return K
 
-    # Nous normalisons les labels pour l'alignement (+1 pour une classe, -1 pour l'autre)
-    y_norm = np.array([1 if val == 1 else -1 for val in y])
 
-    def alignment_score(current_theta):
-        # Construit le kernel avec les paramètres theta actuels
-        kernel_fn = kernel_builder(theta=current_theta)
-        # Calcule la matrice de kernel (ici, on ne veut PAS de progress bar pour ne pas polluer la console)
-        K = compute_kernel_matrix_with_progress(
-            X, X, kernel_fn, workers=1, desc=""
-        )
-        
-        # Calcule la matrice des labels extérieurs (yy^T)
-        yy = np.outer(y_norm, y_norm)
-        
-        # Formule du Kernel Alignment : <K, yy^T> / ||K||_F
-        alignment = np.sum(K * yy) / np.linalg.norm(K, 'fro')
-        # Nous maximisons l'alignement, donc la loss est -alignment
-        return -alignment
+def _center_matrix(M):
+    row_mean = M.mean(axis=1, keepdims=True)
+    col_mean = M.mean(axis=0, keepdims=True)
+    return M - row_mean - col_mean + M.mean()
 
-    # Utilisation d'un optimisateur simple pour la démo
-    opt = qml.AdamOptimizer(stepsize=lr)
 
-    # Convertir theta en tenseur PyTorch pour l'optimisation
-    theta_t = torch.tensor(theta, requires_grad=True, dtype=torch.float64)
+def centered_kernel_alignment(K, y):
+    """Centered Kernel Alignment (CKA) between kernel matrix K and binary labels y."""
+    y_norm = np.where(np.asarray(y) == 1, 1.0, -1.0)
+    Y = np.outer(y_norm, y_norm)
+    K_c = _center_matrix(K)
+    Y_c = _center_matrix(Y)
+    denom = np.linalg.norm(K_c, "fro") * np.linalg.norm(Y_c, "fro")
+    if denom <= 0.0:
+        return 0.0
+    return float(np.sum(K_c * Y_c) / denom)
 
-    for step in tqdm(range(steps), desc=desc):
-        # Calcul de la perte et du gradient
-        loss = alignment_score(theta_t.detach().numpy())
-        loss_t = torch.tensor(loss, requires_grad=True)
 
-        # Nous allons utiliser une approximation de gradient car le QNode n'est pas directement différentiable ici
-        # (L'optimisation entière de QNode est complexe; nous simulons ici la boucle d'optimisation)
-        
-        # Optimisation simplifiée : Pas d'utilisation directe de qml.grad(), juste une mise à jour symbolique pour la démo
-        # Si qml.grad() était supporté dans ce setup:
-        # theta_t, loss = opt.step_and_cost(alignment_score, theta_t)
-        
-        # Pour l'instant, on se contente d'afficher l'amélioration de l'alignement
-        print(f"[Theta opt] step {step+1}/{steps}, Alignment Maximisé: {-loss:.4f}")
-        
-        # Mise à jour fictive pour que l'optimisation puisse continuer
-        theta = theta_t.detach().numpy() + np.random.uniform(-lr*0.1, lr*0.1, size=2) # Perturbation aléatoire pour avancer
+def optimize_theta_alignment(X_train, y_train, state_builder, n_grid: int = 41, max_samples: int = 100, seed: int = 42):
+    """Grid-search a single scalar theta in [-pi, pi] maximizing CKA on train samples only."""
+    rng = np.random.default_rng(seed)
+    n = len(X_train)
+    if n > max_samples:
+        idx = rng.choice(n, size=max_samples, replace=False)
+        X_sub = X_train[idx]
+        y_sub = y_train[idx]
+    else:
+        X_sub = X_train
+        y_sub = y_train
 
-    # Retourne les paramètres optimisés (ou les paramètres finaux après perturbation)
-    return theta_t.detach().numpy()
-# --------------------------------------------------------
+    theta_grid = np.linspace(-np.pi, np.pi, n_grid)
+    best_theta = 0.0
+    best_score = -np.inf
+
+    for theta in tqdm(theta_grid, desc="Grid search theta (CKA)"):
+        state_fn = state_builder(theta=float(theta))
+        K_sub = compute_kernel_matrix(X_sub, X_sub, state_fn, desc="")
+        score = centered_kernel_alignment(K_sub, y_sub)
+        if score > best_score:
+            best_score = score
+            best_theta = float(theta)
+
+    print(f"[Theta grid search] Best theta={best_theta:.4f} rad | CKA={best_score:.4f} (n={len(X_sub)})")
+    return best_theta, best_score
 
 
 
@@ -227,15 +215,16 @@ def run_train_svm_qkernel(config):
     n_wires = qkernel_cfg.get("n_wires", 6)
     n_layers = qkernel_cfg.get("n_layers", 2)
     rotation = qkernel_cfg.get("rotation", "Y")
-    total_wires = 2 * n_wires + 1
+    total_wires = n_wires
     # 1. D'abord, on sélectionne le device (cette fonction gère déjà le fallback CPU si pas de GPU)
     device_name = select_device_name(qkernel_cfg, n_wires, total_wires)
-    
-    # ... (autres paramètres) ...
+
     use_pca = qkernel_cfg.get("use_pca", True)
     pca_components = qkernel_cfg.get("pca_components", n_wires)
     max_samples = qkernel_cfg.get("max_samples", 1500)
     C = qkernel_cfg.get("C", 1.0)
+    trainable_kernel = bool(qkernel_cfg.get("trainable_kernel", False))
+    angle_scale = float(qkernel_cfg.get("angle_scale", 1.5708))
 
     # --- MODIFICATION ROBUSTE : Vérifier le device RÉELLEMENT utilisé ---
     
@@ -292,7 +281,7 @@ def run_train_svm_qkernel(config):
         pca = PCA(n_components=min(pca_components, n_wires))
         pca.fit(scaler.transform(X_train_raw))
 
-    def transform_features(X):
+    def _base_transform(X):
         X_proc = scaler.transform(X)
         if pca is not None:
             X_proc = pca.transform(X_proc)
@@ -306,22 +295,44 @@ def run_train_svm_qkernel(config):
                 X_proc = X_proc[:, :n_wires]
         return X_proc
 
-    X_train_proc = transform_features(X_train_raw)
+    X_train_base = _base_transform(X_train_raw)
+    angle_scaler = MinMaxScaler(feature_range=(0.0, angle_scale), clip=True)
+    angle_scaler.fit(X_train_base)
+
+    def transform_features(X):
+        return angle_scaler.transform(_base_transform(X))
+
+    X_train_proc = angle_scaler.transform(X_train_base)
     X_val_proc = transform_features(X_val_raw)
 
-    kernel_fn = build_kernel_fn(n_wires=n_wires, n_layers=n_layers, rotation=rotation, device_name=device_name)
+    def state_builder(theta: float):
+        return build_state_fn(
+            n_wires=n_wires,
+            n_layers=n_layers,
+            rotation=rotation,
+            device_name=device_name,
+            theta=theta,
+        )
 
-    write_log(log_file, f"Building training kernel matrix with {kernel_workers} worker(s)...\n")
+    if trainable_kernel:
+        theta, best_cka = optimize_theta_alignment(
+            X_train_proc, y_train, state_builder, n_grid=41, max_samples=100, seed=config.get("seed", 42)
+        )
+        write_log(log_file, f"Trainable kernel enabled: selected theta={theta:.6f} (CKA={best_cka:.4f})\n")
+    else:
+        theta = 0.0
+        best_cka = None
+        write_log(log_file, "Trainable kernel disabled: theta=0.0\n")
+
+    state_fn = state_builder(theta=theta)
+
+    write_log(log_file, "Building training kernel matrix via state vectors...\n")
     t_start = time.time()
-    K_train = compute_kernel_matrix_with_progress(
-        X_train_proc, X_train_proc, kernel_fn, workers=kernel_workers, desc="Train kernel rows"
-    )
+    K_train = compute_kernel_matrix(X_train_proc, X_train_proc, state_fn, desc="Train statevectors")
     write_log(log_file, f"Finished training kernel matrix in {time.time() - t_start:.2f}s\n")
 
-    write_log(log_file, "Building validation kernel matrix...\n")
-    K_val = compute_kernel_matrix_with_progress(
-        X_val_proc, X_train_proc, kernel_fn, workers=kernel_workers, desc="Val kernel rows"
-    )
+    write_log(log_file, "Building validation kernel matrix via state vectors...\n")
+    K_val = compute_kernel_matrix(X_val_proc, X_train_proc, state_fn, desc="Val statevectors")
 
     svm_model = SVC(kernel="precomputed", C=C, probability=True)
     svm_model.fit(K_train, y_train)
@@ -357,10 +368,8 @@ def run_train_svm_qkernel(config):
     if test_dataset is not None:
         X_test_raw, y_test = prepare_features(test_dataset, batch_size=batch_size)
         X_test_proc = transform_features(X_test_raw)
-        write_log(log_file, "Building test kernel matrix...\n")
-        K_test = compute_kernel_matrix_with_progress(
-            X_test_proc, X_train_proc, kernel_fn, workers=kernel_workers, desc="Test kernel rows"
-        )
+        write_log(log_file, "Building test kernel matrix via state vectors...\n")
+        K_test = compute_kernel_matrix(X_test_proc, X_train_proc, state_fn, desc="Test statevectors")
 
         y_pred_test = svm_model.predict(K_test)
         acc_test, f1_test, precision_test, recall_test = log_metrics(y_test, y_pred_test)
@@ -396,6 +405,7 @@ def run_train_svm_qkernel(config):
         "svc": svm_model,
         "scaler": scaler,
         "pca": pca,
+        "angle_scaler": angle_scaler,
         "train_features": X_train_proc,
         "kernel_params": {
             "n_wires": n_wires,
@@ -403,6 +413,9 @@ def run_train_svm_qkernel(config):
             "rotation": rotation,
             "device_name": device_name,
             "C": C,
+            "theta": float(theta),
+            "trainable_kernel": trainable_kernel,
+            "angle_scale": angle_scale,
         },
     }
     joblib.dump(model_payload, os.path.join(save_dir, "svm_qkernel_model.pkl"))

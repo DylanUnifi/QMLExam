@@ -1,61 +1,80 @@
 # utils/checkpoint.py
-# Version: 1.0
+# Version: 2.0
 
 import os
 import torch
-import torch
-# Try to import add_safe_globals, otherwise define a dummy function
+import numpy as np
+
 try:
     from torch.serialization import add_safe_globals
 except ImportError:
     def add_safe_globals(globals_list):
-        pass  # Do nothing if the function doesn't exist
-import numpy as np
+        pass
+
+
+def get_checkpoint_path(checkpoint_dir, fold):
+    return os.path.join(checkpoint_dir, f"fold_{fold}_best_model.pt")
+
 
 def save_checkpoint(model, optimizer, epoch, checkpoint_dir, fold, best_f1):
     os.makedirs(checkpoint_dir, exist_ok=True)
-    checkpoint_path = os.path.join(checkpoint_dir, f"fold_{fold}_best_model.pt")
+    checkpoint_path = get_checkpoint_path(checkpoint_dir, fold)
     torch.save({
-        'epoch': epoch,
-        'model_state_dict': model.state_dict(),
-        'optimizer_state_dict': optimizer.state_dict(),
-        'best_f1': best_f1,
+        "epoch": epoch,
+        "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "best_f1": float(best_f1),
     }, checkpoint_path)
+    return checkpoint_path
 
 
-def load_checkpoint(model, optimizer, checkpoint_dir, fold):
-    checkpoint_path = os.path.join(checkpoint_dir, f"fold_{fold}_best_model.pt")
-    if not os.path.exists(checkpoint_path):
-        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
-    add_safe_globals([np.core.multiarray.scalar])
+def load_checkpoint(model, optimizer, checkpoint_dir, fold, map_location=None):
+    """Load the best checkpoint for a fold without deleting anything on error.
 
-    checkpoint = torch.load(checkpoint_path, weights_only=False)
-    model.load_state_dict(checkpoint['model_state_dict'])
-    optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-    return model, optimizer, checkpoint['epoch']
-
-import shutil
-
-def safe_load_checkpoint(model, optimizer, checkpoint_dir, fold):
+    Returns (model, optimizer, start_epoch, best_f1).
     """
-    Charge un checkpoint pour le fold donné.
-    En cas d'erreur de taille (size mismatch), supprime automatiquement le dossier de checkpoints du fold.
-    """
-    checkpoint_path = os.path.join(checkpoint_dir, f"fold_{fold}.pth")
+    checkpoint_path = get_checkpoint_path(checkpoint_dir, fold)
     if not os.path.isfile(checkpoint_path):
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
-    try:
-        print(f"Loading checkpoint from {checkpoint_path}...")
-        checkpoint = torch.load(checkpoint_path)
-        model.load_state_dict(checkpoint['model_state_dict'])
-        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        start_epoch = checkpoint['epoch'] + 1
-        print(f"Checkpoint loaded successfully. Resuming from epoch {start_epoch}")
-        return model, optimizer, start_epoch
+    # numpy scalar safe global compatibility across numpy versions
+    if hasattr(np, "core") and hasattr(np.core, "multiarray"):
+        add_safe_globals([np.core.multiarray.scalar])
 
-    except RuntimeError as e:
-        print(f"\n🚨 RuntimeError during checkpoint loading:\n{e}\n")
-        print(f"🧹 Removing incompatible checkpoint folder: {checkpoint_dir}")
-        shutil.rmtree(checkpoint_dir, ignore_errors=True)
-        raise RuntimeError(f"Checkpoint at {checkpoint_path} was incompatible and has been deleted. Please re-run training.")
+    checkpoint = torch.load(checkpoint_path, map_location=map_location, weights_only=False)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    if optimizer is not None and "optimizer_state_dict" in checkpoint:
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+
+    start_epoch = int(checkpoint["epoch"]) + 1
+    best_f1 = float(checkpoint.get("best_f1", 0.0))
+    return model, optimizer, start_epoch, best_f1
+
+
+def resolve_run_dir(base_dir, resume=False):
+    """Return a run directory under base_dir.
+
+    - resume=False: create a fresh timestamped run directory so previous
+      checkpoints are never reused or overwritten.
+    - resume=True: return the latest run_* directory containing a folds/
+      subdir, or base_dir itself if it contains folds/.
+    """
+    import time
+    import uuid
+
+    if resume:
+        if os.path.isdir(base_dir):
+            run_dirs = sorted(
+                d for d in os.listdir(base_dir)
+                if d.startswith("run_") and os.path.isdir(os.path.join(base_dir, d, "folds"))
+            )
+            if run_dirs:
+                return os.path.join(base_dir, run_dirs[-1])
+            if os.path.isdir(os.path.join(base_dir, "folds")):
+                return base_dir
+        raise FileNotFoundError(f"Aucun checkpoint existant trouvé à reprendre dans : {base_dir}")
+
+    run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    run_dir = os.path.join(base_dir, run_id)
+    os.makedirs(os.path.join(run_dir, "folds"), exist_ok=True)
+    return run_dir

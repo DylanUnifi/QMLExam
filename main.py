@@ -61,6 +61,8 @@ def main():
                         help="Enable Optuna hyperparameter optimization (if supported by the model)")
     parser.add_argument("--project", type=str, default="qml_project",
                         help="Weights & Biases project name")
+    parser.add_argument("--resume", action="store_true",
+                        help="Resume training from the latest saved checkpoint directory")
 
     args = parser.parse_args()
     available_models = {"classical_mlp", "cnn", "svm", "quantum_mlp", "hybrid_qcnn", "svm_qkernel"}
@@ -75,6 +77,10 @@ def main():
 
     print(f"[INFO] Starting training for model: {args.model.upper()}")
     print(f"[INFO] Hyperparameter optimization: {'ENABLED' if args.optimize else 'DISABLED'}")
+    print(f"[INFO] Resume from checkpoint: {'ENABLED' if args.resume else 'DISABLED'}")
+
+    config.setdefault("training", {})
+    config["training"]["resume"] = args.resume
 
     dataset_name = config["dataset"]["name"]
     base_exp_name = config.get("experiment_name", "default_exp")

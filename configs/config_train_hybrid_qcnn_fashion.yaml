@@ -25,10 +25,11 @@ training:
   pin_memory: true
   prefetch_factor: 2
   persistent_workers: true
-  scheduler: "StepLR"
+  scheduler: "plateau"
   scheduler_params:
-    step_size: 10
-    gamma: 0.5  
+    factor: 0.5
+    patience: 2
+    min_lr: 1.0e-6
 
 checkpoint:
   save_dir: "checkpoints"
