@@ -89,38 +89,30 @@ def main():
     CHECKPOINT_DIR = os.path.join(SAVE_DIR, "folds")
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
-    wandb.init(
+    with wandb.init(
         project=args.project,
         name=f"{args.model}_{uuid.uuid4().hex[:8]}_{EXPERIMENT_NAME}",
         config=config,
         tags=[config["dataset"]["name"], args.model]
-    )
+    ):
+        if args.model == "classical_mlp":
+            run_train_classical_mlp(config)
+        elif args.model == "cnn":
+            run_train_cnn(config)
+        elif args.model == "hybrid_qcnn":
+            run_train_hybrid_qcnn(config)
+        elif args.model == "quantum_mlp":
+            run_train_quantum_mlp(config)
+        elif args.model == "svm":
+            config.setdefault("svm", {})
+            config["svm"]["optimize"] = args.optimize
+            run_train_svm(config)
+        elif args.model == "svm_qkernel":
+            run_train_svm_qkernel(config)
+        else:
+            raise ValueError(f"Unsupported model: {args.model}")
 
-    if args.model == "classical_mlp":
-        run_train_classical_mlp(config)
-        wandb.finish()
-    elif args.model == "cnn":
-        run_train_cnn(config)
-        wandb.finish()
-    elif args.model == "hybrid_qcnn":
-        run_train_hybrid_qcnn(config)
-        wandb.finish()
-    elif args.model == "quantum_mlp":
-        run_train_quantum_mlp(config)
-        wandb.finish()
-    elif args.model == "svm":
-        config.setdefault("svm", {})
-        config["svm"]["optimize"] = args.optimize
-        run_train_svm(config)
-        wandb.finish()
-    elif args.model == "svm_qkernel":
-        run_train_svm_qkernel(config)
-        wandb.finish()
-    else:
-        raise ValueError(f"Unsupported model: {args.model}")
-
-    print(f"[INFO] Training for {args.model.upper()} completed successfully.")
-    wandb.finish()
+        print(f"[INFO] Training for {args.model.upper()} completed successfully.")
 
 
 if __name__ == "__main__":

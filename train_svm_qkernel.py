@@ -203,8 +203,6 @@ def run_train_svm_qkernel(config):
     os.makedirs(save_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
 
-    wandb.init(project="qml_project", name=experiment_name, config=config)
-
     training_cfg = config.get("training", {})
     batch_size = training_cfg.get("batch_size", 128)
 
@@ -422,7 +420,6 @@ def run_train_svm_qkernel(config):
 
     log_file.close()
     print("Quantum kernel SVM training complete.")
-    wandb.finish()
 
 
 if __name__ == "__main__":

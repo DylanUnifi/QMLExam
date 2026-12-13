@@ -1,6 +1,7 @@
 # train_hybrid_qcnn.py
 
 import os
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -80,6 +81,7 @@ def run_train_hybrid_qcnn(config):
     # --------------------------------------------
 
     kfold = KFold(n_splits=KFOLD, shuffle=True, random_state=42)
+    test_f1_scores = []
 
     def build_loader(dataset, shuffle=False):
         training_cfg = config.get("training", {})
@@ -101,6 +103,8 @@ def run_train_hybrid_qcnn(config):
 
     for fold, (train_idx, val_idx) in enumerate(kfold.split(train_dataset)):
         print(f"[Fold {fold}] Starting Hybrid QCNN training...")
+        wandb.define_metric(f"fold_{fold}/epoch")
+        wandb.define_metric(f"fold_{fold}/*", step_metric=f"fold_{fold}/epoch")
 
         writer = SummaryWriter(log_dir=os.path.join(SAVE_DIR, f"fold_{fold}"))
         early_stopping = EarlyStopping(patience=PATIENCE)
@@ -167,9 +171,10 @@ def run_train_hybrid_qcnn(config):
             except ValueError:
                 auc = 0.0
             bal_acc = balanced_accuracy_score(y_true, y_pred)
-            val_loss = total_loss / len(train_loader)
+            train_loss = total_loss / len(train_loader)
+            current_lr = optimizer.param_groups[0]["lr"]
 
-            writer.add_scalar("Loss/train", val_loss, epoch)
+            writer.add_scalar("Loss/train", train_loss, epoch)
             writer.add_scalar("F1/val", f1, epoch)
             writer.add_scalar("Accuracy/val", acc, epoch)
             writer.add_scalar("Precision/val", precision, epoch)
@@ -178,26 +183,28 @@ def run_train_hybrid_qcnn(config):
             writer.add_scalar("AUC/val", auc, epoch)
 
             wandb.log({
-                "val/loss": val_loss,
-                "val/f1": f1,
-                "val/accuracy": acc,
-                "val/precision": precision,
-                "val/recall": recall,
-                "val/balanced_accuracy": bal_acc,
-                "val/auc": auc,
+                f"fold_{fold}/epoch": epoch,
+                f"fold_{fold}/train/loss": train_loss,
+                f"fold_{fold}/val/f1": f1,
+                f"fold_{fold}/val/accuracy": acc,
+                f"fold_{fold}/val/precision": precision,
+                f"fold_{fold}/val/recall": recall,
+                f"fold_{fold}/val/balanced_accuracy": bal_acc,
+                f"fold_{fold}/val/auc": auc,
+                f"fold_{fold}/lr": current_lr,
             })
 
             write_log(
                 log_file,
-                f"[Epoch {epoch}] Loss: {val_loss:.4f} | F1: {f1:.4f} | Acc: {acc:.4f} | "
+                f"[Epoch {epoch}] Loss: {train_loss:.4f} | LR: {current_lr:.2e} | F1: {f1:.4f} | Acc: {acc:.4f} | "
                 f"Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f} | Prec: {precision:.4f} | Rec: {recall:.4f}"
             )
 
-            loss_history.append(val_loss)
+            loss_history.append(train_loss)
             f1_history.append(f1)
 
             print(
-                f"[Fold {fold}][Epoch {epoch}] Loss: {val_loss:.4f} | F1: {f1:.4f} | "
+                f"[Fold {fold}][Epoch {epoch}] Loss: {train_loss:.4f} | LR: {current_lr:.2e} | F1: {f1:.4f} | "
                 f"Acc: {acc:.4f}  | Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f}"
             )
 
@@ -205,8 +212,6 @@ def run_train_hybrid_qcnn(config):
                 best_f1, best_epoch = f1, epoch
                 save_checkpoint(model, optimizer, epoch, CHECKPOINT_DIR, fold, best_f1)
                 write_log(log_file, f"[Epoch {epoch}] New best F1: {f1:.4f} (Saved model)")
-                wandb.run.summary[f"fold_{fold}/best_f1"] = best_f1
-                wandb.run.summary[f"fold_{fold}/best_epoch"] = best_epoch
 
             if early_stopping(f1):
                 print("Early stopping triggered.")
@@ -219,6 +224,9 @@ def run_train_hybrid_qcnn(config):
                     scheduler.step(f1)
                 else:
                     scheduler.step()
+
+        wandb.run.summary[f"fold_{fold}/best_f1"] = best_f1
+        wandb.run.summary[f"fold_{fold}/best_epoch"] = best_epoch
 
         save_plots(fold, loss_history, f1_history, os.path.join(SAVE_DIR, "plots"))
         writer.close()
@@ -263,15 +271,24 @@ def run_train_hybrid_qcnn(config):
                 f"Recall: {recall:.4f} | AUC: {auc:.4f} | Balanced Accuracy: {bal_acc:.4f}"
             )
 
+            test_f1_scores.append(f1)
             wandb.log({
-                f"test/f1": f1,
-                f"test/accuracy": acc,
-                f"test/precision": precision,
-                f"test/recall": recall,
-                f"test/auc": auc,
-                f"test/balanced_accuracy": bal_acc,
+                f"fold_{fold}/test/f1": f1,
+                f"fold_{fold}/test/accuracy": acc,
+                f"fold_{fold}/test/precision": precision,
+                f"fold_{fold}/test/recall": recall,
+                f"fold_{fold}/test/auc": auc,
+                f"fold_{fold}/test/balanced_accuracy": bal_acc,
             })
 
             log_file.close()
+
+    if test_f1_scores:
+        f1_mean = float(np.mean(test_f1_scores))
+        f1_std = float(np.std(test_f1_scores))
+        wandb.run.summary["test/f1_mean"] = f1_mean
+        wandb.run.summary["test/f1_std"] = f1_std
+        wandb.log({"test/f1_mean": f1_mean, "test/f1_std": f1_std})
+        print(f"Mean Test F1 over {len(test_f1_scores)} folds: {f1_mean:.4f} +/- {f1_std:.4f}")
 
     print("Hybrid QCNN training and evaluation complete.")
