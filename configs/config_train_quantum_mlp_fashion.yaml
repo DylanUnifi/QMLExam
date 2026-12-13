@@ -2,7 +2,7 @@ experiment_name: "quantum_mlp_fashion_exp"
 
 dataset:
   name: "fashion_mnist"
-  selected_classes: [3, 8]
+  binary_classes: [3, 8]
 
 model: 
   in_channels: 1  

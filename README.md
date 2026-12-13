@@ -1,10 +1,11 @@
 # Binary Image Classification With Classical & Quantum Machine Learning:
 
-This repository compares classical and quantum approaches for **binary image classification (classes 3 vs 8)** on Fashion-MNIST, SVHN, and CIFAR-10. Models include classical MLPs and CNNs, hybrid quantum CNNs, quantum residual MLPs, and SVM baselines (standard and quantum-kernel variants). The goal is to study performance, trainability, and optimization challenges highlighted in *Challenges and Opportunities in Quantum Machine Learning* (Cerezo et al., 2023).
+This repository compares classical and quantum approaches for **binary image classification (classes 3 vs 8 on Fashion-MNIST/SVHN/CIFAR-10, and classes 1 vs 2 on KMNIST)** across Fashion-MNIST, KMNIST, SVHN, and CIFAR-10. Models include classical MLPs and CNNs, hybrid quantum CNNs, quantum residual MLPs, and SVM baselines (standard and quantum-kernel variants). The goal is to study performance, trainability, and optimization challenges highlighted in *Challenges and Opportunities in Quantum Machine Learning* (Cerezo et al., 2023).
 
 ## Datasets
 
 - **Fashion-MNIST**: 28×28 grayscale (Dress vs Bag)
+- **KMNIST (Kuzushiji-MNIST)**: 28×28 grayscale (classes 1 vs 2: *ki* `き` vs *su* `す`, selected as the hardest pair on the train split via `scripts/select_kmnist_pair.py`)
 - **SVHN**: 32×32 RGB (Digits 3 vs 8)
 - **CIFAR-10**: 32×32 RGB (Cat vs Ship)
 

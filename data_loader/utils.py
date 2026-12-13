@@ -122,10 +122,11 @@ def load_dataset_by_name(name, batch_size=64, binary_classes=[3, 8], grayscale=N
     if grayscale is None:
         grayscale = name.lower() not in {"cifar10", "svhn"}
 
-    if name.lower() == 'fashion_mnist':
-        transform = build_transform(grayscale=grayscale)
-        train_set = datasets.FashionMNIST(root=root, train=True, download=True, transform=transform)
-        test_set = datasets.FashionMNIST(root=root, train=False, download=True, transform=transform)
+    if name.lower() in {'fashion_mnist', 'kmnist'}:
+        transform = build_transform(grayscale=grayscale, augment=False)
+        dataset_cls = datasets.FashionMNIST if name.lower() == 'fashion_mnist' else datasets.KMNIST
+        train_set = dataset_cls(root=root, train=True, download=True, transform=transform)
+        test_set = dataset_cls(root=root, train=False, download=True, transform=transform)
 
         train_idx = [i for i, t in enumerate(train_set.targets) if t in binary_classes]
         test_idx = [i for i, t in enumerate(test_set.targets) if t in binary_classes]
@@ -168,4 +169,4 @@ def load_dataset_by_name(name, batch_size=64, binary_classes=[3, 8], grayscale=N
         return train_dataset, test_dataset
 
     else:
-        raise ValueError(f"[ERROR] Dataset '{name}' non pris en charge. Utilisez 'FashionMNIST', 'CIFAR10' ou 'SVHN'.")
+        raise ValueError(f"[ERROR] Dataset '{name}' non pris en charge. Utilisez 'fashion_mnist', 'kmnist', 'cifar10' ou 'svhn'.")
