@@ -1,5 +1,5 @@
-# utils/checkpoint.py
-# Version: 2.0
+﻿# utils/checkpoint.py
+# Version: 3.0
 
 import os
 import torch
@@ -16,28 +16,30 @@ def get_checkpoint_path(checkpoint_dir, fold):
     return os.path.join(checkpoint_dir, f"fold_{fold}_best_model.pt")
 
 
-def save_checkpoint(model, optimizer, epoch, checkpoint_dir, fold, best_f1):
+def save_checkpoint(model, optimizer, epoch, checkpoint_dir, fold, best_val_loss, best_f1=None):
     os.makedirs(checkpoint_dir, exist_ok=True)
     checkpoint_path = get_checkpoint_path(checkpoint_dir, fold)
-    torch.save({
+    payload = {
         "epoch": epoch,
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
-        "best_f1": float(best_f1),
-    }, checkpoint_path)
+        "best_val_loss": float(best_val_loss),
+    }
+    if best_f1 is not None:
+        payload["best_f1"] = float(best_f1)
+    torch.save(payload, checkpoint_path)
     return checkpoint_path
 
 
 def load_checkpoint(model, optimizer, checkpoint_dir, fold, map_location=None):
     """Load the best checkpoint for a fold without deleting anything on error.
 
-    Returns (model, optimizer, start_epoch, best_f1).
+    Returns (model, optimizer, start_epoch, best_val_loss).
     """
     checkpoint_path = get_checkpoint_path(checkpoint_dir, fold)
     if not os.path.isfile(checkpoint_path):
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
-    # numpy scalar safe global compatibility across numpy versions
     if hasattr(np, "core") and hasattr(np.core, "multiarray"):
         add_safe_globals([np.core.multiarray.scalar])
 
@@ -47,8 +49,8 @@ def load_checkpoint(model, optimizer, checkpoint_dir, fold, map_location=None):
         optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
 
     start_epoch = int(checkpoint["epoch"]) + 1
-    best_f1 = float(checkpoint.get("best_f1", 0.0))
-    return model, optimizer, start_epoch, best_f1
+    best_val_loss = float(checkpoint.get("best_val_loss", float("inf")))
+    return model, optimizer, start_epoch, best_val_loss
 
 
 def resolve_run_dir(base_dir, resume=False):

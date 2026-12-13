@@ -34,30 +34,38 @@ def get_device():
     return torch.device("cpu")
 
 
-def evaluate(model, loader, device, flatten=False, auc_nan_on_error=False):
-    """Evaluate a binary classifier returning (acc, f1, precision, recall, auc, bal_acc)."""
+def evaluate(model, loader, device, criterion, flatten=False, auc_nan_on_error=False):
+    """Evaluate a binary classifier returning (val_loss, acc, f1, precision, recall, auc, bal_acc)."""
     model.eval()
+    total_loss = 0.0
+    total_samples = 0
     y_true, y_pred, y_probs = [], [], []
     with torch.no_grad():
         for batch_X, batch_y in loader:
             if flatten:
                 batch_X = batch_X.view(batch_X.size(0), -1)
             batch_X = batch_X.to(device)
+            batch_y_dev = batch_y.view(-1).float().to(device)
             probs = model(batch_X).squeeze()
             if probs.ndim == 0:
                 probs = probs.unsqueeze(0)
+            loss = criterion(probs, batch_y_dev)
+            n = batch_y_dev.size(0)
+            total_loss += loss.item() * n
+            total_samples += n
             preds = (probs >= 0.5).float()
             y_true.extend(batch_y.tolist())
             y_pred.extend(preds.cpu().tolist())
             y_probs.extend(probs.cpu().tolist())
 
+    avg_loss = total_loss / max(total_samples, 1)
     acc, f1, precision, recall = log_metrics(y_true, y_pred)
     try:
         auc = roc_auc_score(y_true, y_probs)
     except ValueError:
         auc = float("nan") if auc_nan_on_error else 0.0
     bal_acc = balanced_accuracy_score(y_true, y_pred)
-    return acc, f1, precision, recall, auc, bal_acc
+    return avg_loss, acc, f1, precision, recall, auc, bal_acc
 
 
 def train_kfold(
@@ -142,7 +150,7 @@ def train_kfold(
         wandb.define_metric(f"fold_{fold}/*", step_metric=f"fold_{fold}/epoch")
 
         writer = SummaryWriter(log_dir=os.path.join(save_dir, f"fold_{fold}"))
-        early_stopping = EarlyStopping(patience=patience)
+        early_stopping = EarlyStopping(patience=patience, mode="min")
         _, log_file = init_logger(os.path.join(save_dir, "logs"), fold)
         write_log(log_file, f"[Fold {fold}] {display_name} Training Log\n")
 
@@ -155,13 +163,14 @@ def train_kfold(
         criterion = nn.BCELoss()
 
         start_epoch = 0
-        best_f1, best_epoch = -1.0, 0
+        best_val_loss, best_f1, best_epoch = float("inf"), 0.0, 0
         if resume:
             try:
-                model, optimizer, start_epoch, best_f1 = load_checkpoint(
+                model, optimizer, start_epoch, best_val_loss = load_checkpoint(
                     model, optimizer, checkpoint_dir, fold, map_location=device
                 )
-                print(f"Resuming from epoch {start_epoch} (best_f1={best_f1:.4f})")
+                early_stopping.best_score = best_val_loss
+                print(f"Resuming from epoch {start_epoch} (best_val_loss={best_val_loss:.4f})")
             except FileNotFoundError:
                 print(f"[Fold {fold}] Aucun checkpoint trouvé; démarrage à zéro.")
 
@@ -185,11 +194,14 @@ def train_kfold(
                 optimizer.step()
                 total_loss += loss.item()
 
-            acc, f1, precision, recall, auc, bal_acc = evaluate(model, val_loader, device, flatten=flatten)
+            val_loss, acc, f1, precision, recall, auc, bal_acc = evaluate(
+                model, val_loader, device, criterion, flatten=flatten
+            )
             train_loss = total_loss / len(train_loader)
             current_lr = optimizer.param_groups[0]["lr"]
 
             writer.add_scalar("Loss/train", train_loss, epoch)
+            writer.add_scalar("Loss/val", val_loss, epoch)
             writer.add_scalar("F1/val", f1, epoch)
             writer.add_scalar("Accuracy/val", acc, epoch)
             writer.add_scalar("Precision/val", precision, epoch)
@@ -200,6 +212,7 @@ def train_kfold(
             wandb.log({
                 f"fold_{fold}/epoch": epoch,
                 f"fold_{fold}/train/loss": train_loss,
+                f"fold_{fold}/val/loss": val_loss,
                 f"fold_{fold}/val/f1": f1,
                 f"fold_{fold}/val/accuracy": acc,
                 f"fold_{fold}/val/precision": precision,
@@ -211,25 +224,27 @@ def train_kfold(
 
             write_log(
                 log_file,
-                f"[Epoch {epoch}] Loss: {train_loss:.4f} | LR: {current_lr:.2e} | F1: {f1:.4f} | Acc: {acc:.4f} | "
-                f"Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f} | Prec: {precision:.4f} | Rec: {recall:.4f}"
+                f"[Epoch {epoch}] TrainLoss: {train_loss:.4f} | ValLoss: {val_loss:.4f} | LR: {current_lr:.2e} | "
+                f"F1: {f1:.4f} | Acc: {acc:.4f} | Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f} | "
+                f"Prec: {precision:.4f} | Rec: {recall:.4f}"
             )
 
             loss_history.append(train_loss)
             f1_history.append(f1)
 
             print(
-                f"[Fold {fold}][Epoch {epoch}] Loss: {train_loss:.4f} | LR: {current_lr:.2e} | F1: {f1:.4f} | "
-                f"Acc: {acc:.4f} | Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f}"
+                f"[Fold {fold}][Epoch {epoch}] TrainLoss: {train_loss:.4f} | ValLoss: {val_loss:.4f} | "
+                f"LR: {current_lr:.2e} | F1: {f1:.4f} | Acc: {acc:.4f} | Balanced Accuracy: {bal_acc:.4f} | AUC: {auc:.4f}"
             )
 
-            if f1 > best_f1:
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
                 best_f1 = f1
                 best_epoch = epoch
-                save_checkpoint(model, optimizer, epoch, checkpoint_dir, fold, best_f1)
-                write_log(log_file, f"[Epoch {epoch}] New best F1: {f1:.4f} (Saved model)")
+                save_checkpoint(model, optimizer, epoch, checkpoint_dir, fold, best_val_loss, best_f1=best_f1)
+                write_log(log_file, f"[Epoch {epoch}] New best ValLoss: {val_loss:.4f} (F1: {f1:.4f}, Saved model)")
 
-            if early_stopping(f1):
+            if early_stopping(val_loss):
                 print("Early stopping triggered.")
                 write_log(log_file, f"Early stopping triggered at epoch {epoch}")
                 stopped_early = True
@@ -237,17 +252,18 @@ def train_kfold(
 
             if scheduler:
                 if isinstance(scheduler, ReduceLROnPlateau):
-                    scheduler.step(f1)
+                    scheduler.step(val_loss)
                 else:
                     scheduler.step()
 
+        wandb.run.summary[f"fold_{fold}/best_val_loss"] = best_val_loss
         wandb.run.summary[f"fold_{fold}/best_f1"] = best_f1
         wandb.run.summary[f"fold_{fold}/best_epoch"] = best_epoch
 
         save_plots(fold, loss_history, f1_history, os.path.join(save_dir, "plots"))
         writer.close()
 
-        write_log(log_file, f"\n[Fold {fold}] Best F1: {best_f1:.4f} at epoch {best_epoch}")
+        write_log(log_file, f"\n[Fold {fold}] Best ValLoss: {best_val_loss:.4f} (F1: {best_f1:.4f}) at epoch {best_epoch}")
         write_log(
             log_file,
             f"Training {'stopped early' if stopped_early else 'completed full'} {epochs} epochs\n",
@@ -263,22 +279,23 @@ def train_kfold(
                 continue
 
             test_loader = build_loader(test_dataset)
-            acc, f1, precision, recall, auc, bal_acc = evaluate(
-                model, test_loader, device, flatten=flatten, auc_nan_on_error=True
+            test_loss, acc, f1, precision, recall, auc, bal_acc = evaluate(
+                model, test_loader, device, criterion, flatten=flatten, auc_nan_on_error=True
             )
 
             print(
-                f"[Fold {fold}] Test Accuracy: {acc:.4f} | F1: {f1:.4f} | Precision: {precision:.4f} | "
-                f"Recall: {recall:.4f} | AUC: {auc:.4f} | Balanced Accuracy: {bal_acc:.4f}"
+                f"[Fold {fold}] Test Loss: {test_loss:.4f} | Accuracy: {acc:.4f} | F1: {f1:.4f} | "
+                f"Precision: {precision:.4f} | Recall: {recall:.4f} | AUC: {auc:.4f} | Balanced Accuracy: {bal_acc:.4f}"
             )
             write_log(
                 log_file,
-                f"\n[Fold {fold}] Test Accuracy: {acc:.4f} | F1: {f1:.4f} | Precision: {precision:.4f} | "
-                f"Recall: {recall:.4f} | AUC: {auc:.4f} | Balanced Accuracy: {bal_acc:.4f}",
+                f"\n[Fold {fold}] Test Loss: {test_loss:.4f} | Accuracy: {acc:.4f} | F1: {f1:.4f} | "
+                f"Precision: {precision:.4f} | Recall: {recall:.4f} | AUC: {auc:.4f} | Balanced Accuracy: {bal_acc:.4f}",
             )
 
             test_f1_scores.append(f1)
             wandb.log({
+                f"fold_{fold}/test/loss": test_loss,
                 f"fold_{fold}/test/f1": f1,
                 f"fold_{fold}/test/accuracy": acc,
                 f"fold_{fold}/test/precision": precision,

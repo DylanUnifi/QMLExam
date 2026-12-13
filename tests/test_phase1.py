@@ -64,15 +64,15 @@ def test_checkpoints():
         folds_dir = os.path.join(run1, "folds")
         orig_w = model.weight.detach().clone()
 
-        ckpt_path = save_checkpoint(model, opt, epoch=2, checkpoint_dir=folds_dir, fold=0, best_f1=0.8765)
+        ckpt_path = save_checkpoint(model, opt, epoch=2, checkpoint_dir=folds_dir, fold=0, best_val_loss=0.3210, best_f1=0.8765)
         assert os.path.basename(ckpt_path) == "fold_0_best_model.pt"
         assert os.path.isfile(ckpt_path)
 
         with torch.no_grad():
             model.weight.zero_()
-        model, opt, start_epoch, best_f1 = load_checkpoint(model, opt, folds_dir, fold=0)
+        model, opt, start_epoch, best_val_loss = load_checkpoint(model, opt, folds_dir, fold=0)
         assert start_epoch == 3, f"Expected start_epoch=3, got {start_epoch}"
-        assert abs(best_f1 - 0.8765) < 1e-6, f"Expected best_f1=0.8765, got {best_f1}"
+        assert abs(best_val_loss - 0.3210) < 1e-6, f"Expected best_val_loss=0.3210, got {best_val_loss}"
         assert torch.allclose(model.weight, orig_w), "Model weights were not restored!"
 
         resumed = resolve_run_dir(tmp, resume=True)
@@ -86,7 +86,7 @@ def test_checkpoints():
             pass
         assert os.path.isfile(ckpt_path), "Checkpoint must NOT be deleted on RuntimeError!"
 
-    print("PASS: Checkpoints, resume, best_f1 restoration, and non-deletion verified.")
+    print("PASS: Checkpoints, resume, best_val_loss restoration, and non-deletion verified.")
 
 
 def test_scheduler():
@@ -103,6 +103,7 @@ def test_scheduler():
 
     plat_sched = get_scheduler(opt, "plateau", {"factor": 0.5, "patience": 2, "min_lr": 1e-6})
     assert isinstance(plat_sched, optim.lr_scheduler.ReduceLROnPlateau)
+    assert plat_sched.mode == "min", f"Expected plateau mode='min', got {plat_sched.mode}"
 
     lrs = []
     for _ in range(5):
