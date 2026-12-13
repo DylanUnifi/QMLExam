@@ -1,0 +1,60 @@
+experiment_name: svm_exp
+checkpoint:
+  save_dir: checkpoints
+optuna:
+  C_range:
+  - 0.001
+  - 1000.0
+  default_C: 1.0
+  default_gamma: scale
+  default_kernel: rbf
+  gamma_range:
+  - 0.0001
+  - 10.0
+  kernel_options:
+  - rbf
+  - poly
+  - sigmoid
+  n_trials: 30
+svm:
+  pca_components: 50
+  use_gpu: true
+datasets:
+  fashion_mnist:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      grayscale: true
+      name: fashion_mnist
+    svm:
+      use_pca: false
+    training:
+      batch_size: 512
+  kmnist:
+    dataset:
+      binary_classes:
+      - 1
+      - 2
+      grayscale: true
+      name: kmnist
+    svm:
+      use_pca: false
+    training:
+      batch_size: 512
+  cifar10:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: cifar10
+    svm:
+      use_pca: true
+  svhn:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: svhn
+    svm:
+      use_pca: true

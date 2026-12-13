@@ -56,19 +56,32 @@ docker compose run --service-ports trainer jupyter lab --ip=0.0.0.0 --port=8888 
 
 **Main Script**
 
-Use `main.py` to launch any model with its config:
+Each model has a single unified configuration file in `configs/<model>.yaml` with per-dataset overrides (`fashion_mnist`, `kmnist`, `cifar10`, `svhn`). Use `main.py` with `--dataset`:
 
 ``` bash
-python3 main.py --model model_name --config configs/model_config.yaml
+python3 main.py --model model_name --dataset fashion_mnist
+# or explicitly:
+python3 main.py --model model_name --dataset kmnist --config configs/model_name.yaml
+# resume from the latest saved run for that model/dataset:
+python3 main.py --model model_name --dataset kmnist --resume
 ```
 
-### Direct script invocation
+Train all models on one dataset or across all datasets:
 
 ``` bash
-python train_model_name.py --config configs/model_config.yaml
+bash train_all.sh fashion_mnist
+bash train_all.sh kmnist
+bash train_all.sh cifar10
+bash train_all.sh svhn
+# or all datasets in parallel (tmux) / sequentially:
+bash launch_all_datasets.sh
 ```
+
+> **Note on fair comparison:** `train_quantum_mlp.py` and `train_svm_qkernel.py` are limited to a subset of 500 training images (for simulation speed), whereas `classical_mlp`, `cnn`, and `hybrid_qcnn` use the full training split and `svm` defaults to `max_samples=3000`.
 
 ## Interestings Results (mean over folds)
+
+> **Important:** The figures below were produced **before** the Phase 1–3 fixes (checkpoint filename/resume bug, `ReduceLROnPlateau` scheduler fix, state-vector quantum kernel with CKA grid search and `MinMaxScaler` angle scaling, and unified W&B logging). **All experiments should be re-run** with the updated pipeline to obtain valid, comparable results.
 
 - **Classical MLP**: Fashion-MNIST F1 ≈ 0.987 / AUC ≈ 0.998; SVHN F1 ≈ 0.800 / AUC ≈ 0.924; CIFAR-10 F1 ≈ 0.798 / AUC ≈ 0.887.
 - **Quantum MLP**: Fashion-MNIST F1 ≈ 0.639 (instability on one fold); SVHN F1 ≈ 0.852 (Recall ≈ 0.99, Precision ≈ 0.75); CIFAR-10 F1 ≈ 0.67–0.70 with higher variance.

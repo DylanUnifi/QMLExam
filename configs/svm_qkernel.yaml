@@ -1,0 +1,61 @@
+experiment_name: svm_qkernel_exp
+checkpoint:
+  save_dir: checkpoints
+qkernel:
+  angle_scale: 1.5708
+  device: lightning.qubit
+  gpu_device: lightning.gpu
+  kernel_workers: 16
+  max_samples: 2000
+  n_layers: 2
+  rotation: Y
+  trainable_kernel: true
+  use_gpu: true
+  use_pca: true
+training:
+  batch_size: 128
+datasets:
+  fashion_mnist:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      grayscale: true
+      name: fashion_mnist
+    qkernel:
+      C: 2.0
+      n_wires: 6
+      pca_components: 6
+  kmnist:
+    dataset:
+      binary_classes:
+      - 1
+      - 2
+      grayscale: true
+      name: kmnist
+    qkernel:
+      C: 2.0
+      n_wires: 6
+      pca_components: 6
+  cifar10:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      grayscale: false
+      name: cifar10
+    qkernel:
+      C: 1.5
+      n_wires: 8
+      pca_components: 8
+  svhn:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      grayscale: false
+      name: svhn
+    qkernel:
+      C: 1.5
+      n_wires: 8
+      pca_components: 8

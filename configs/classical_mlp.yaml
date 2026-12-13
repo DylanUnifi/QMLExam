@@ -1,0 +1,71 @@
+experiment_name: classical_mlp_exp
+checkpoint:
+  save_dir: checkpoints
+model:
+  hidden_sizes:
+  - 512
+  - 256
+  - 128
+  - 64
+  - 32
+training:
+  batch_size: 128
+  kfold: 3
+  scheduler: plateau
+  scheduler_params:
+    factor: 0.5
+    min_lr: 1.0e-06
+    patience: 2
+datasets:
+  fashion_mnist:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: fashion_mnist
+    model:
+      grayscale: true
+      in_channels: 1
+    training:
+      early_stopping: 5
+      epochs: 15
+      learning_rate: 0.001
+  kmnist:
+    dataset:
+      binary_classes:
+      - 1
+      - 2
+      name: kmnist
+    model:
+      grayscale: true
+      in_channels: 1
+    training:
+      early_stopping: 5
+      epochs: 15
+      learning_rate: 0.001
+  cifar10:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: cifar10
+    model:
+      grayscale: false
+      in_channels: 3
+    training:
+      early_stopping: 15
+      epochs: 40
+      learning_rate: 0.001
+  svhn:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: svhn
+    model:
+      grayscale: false
+      in_channels: 3
+    training:
+      early_stopping: 15
+      epochs: 40
+      learning_rate: 0.0005

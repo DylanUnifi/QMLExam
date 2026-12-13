@@ -54,8 +54,10 @@ def main():
                                                  "hybrid_qcnn_svm, SVM, and  models.")
     parser.add_argument("--model", type=str, required=True,
                         help="Model name: classical_mlp, cnn, svm, quantum_mlp, qcnn, svm_qkernel")
-    parser.add_argument("--config", type=str, default="configs/config_train_quantum_mlp_fashion.yaml",
-                        help="Path to configuration YAML file")
+    parser.add_argument("--config", type=str, default=None,
+                        help="Path to configuration YAML file (default: configs/<model>.yaml)")
+    parser.add_argument("--dataset", type=str, default=None,
+                        help="Dataset name for unified configs (fashion_mnist, kmnist, cifar10, svhn)")
     parser.add_argument("--optimize", action="store_true",
                         help="Enable Optuna hyperparameter optimization (if supported by the model)")
     parser.add_argument("--project", type=str, default="qml_project",
@@ -70,8 +72,9 @@ def main():
         print(f"[ERROR] Unsupported model '{args.model}'. Choose from: {', '.join(available_models)}.")
         sys.exit(1)
 
-    print(f"[INFO] Loading config: {args.config}")
-    config = load_config(args.config)
+    config_path = args.config or f"configs/{args.model}.yaml"
+    print(f"[INFO] Loading config: {config_path}" + (f" (dataset={args.dataset})" if args.dataset else ""))
+    config = load_config(config_path, dataset=args.dataset)
     set_seed(config.get("seed", 42))
 
     print(f"[INFO] Starting training for model: {args.model.upper()}")

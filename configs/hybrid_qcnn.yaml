@@ -1,0 +1,90 @@
+experiment_name: hybrid_qcnn_exp
+checkpoint:
+  save_dir: checkpoints
+model:
+  hidden_sizes:
+  - 512
+  - 256
+  - 128
+  - 64
+  - 32
+quantum:
+  backend: lightning.qubit
+  use_gpu: true
+training:
+  batch_size: 128
+  kfold: 3
+  num_workers: 2
+  persistent_workers: true
+  pin_memory: true
+  prefetch_factor: 2
+  scheduler: plateau
+  scheduler_params:
+    factor: 0.5
+    min_lr: 1.0e-06
+    patience: 2
+datasets:
+  fashion_mnist:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: fashion_mnist
+    model:
+      grayscale: true
+      in_channels: 1
+    quantum:
+      layers: 1
+      n_qubits: 4
+    training:
+      early_stopping: 10
+      epochs: 20
+      learning_rate: 0.0005
+  kmnist:
+    dataset:
+      binary_classes:
+      - 1
+      - 2
+      name: kmnist
+    model:
+      grayscale: true
+      in_channels: 1
+    quantum:
+      layers: 1
+      n_qubits: 4
+    training:
+      early_stopping: 10
+      epochs: 20
+      learning_rate: 0.0005
+  cifar10:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: cifar10
+    model:
+      grayscale: false
+      in_channels: 3
+    quantum:
+      layers: 3
+      n_qubits: 8
+    training:
+      early_stopping: 30
+      epochs: 100
+      learning_rate: 0.0005
+  svhn:
+    dataset:
+      binary_classes:
+      - 3
+      - 8
+      name: svhn
+    model:
+      grayscale: false
+      in_channels: 3
+    quantum:
+      layers: 1
+      n_qubits: 8
+    training:
+      early_stopping: 10
+      epochs: 80
+      learning_rate: 0.00025
