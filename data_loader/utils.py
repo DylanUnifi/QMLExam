@@ -56,7 +56,7 @@ def load_dataset_by_name(name, batch_size=64, binary_classes=[3, 8], grayscale=N
         return train_subset, test_subset
 
     elif name.lower() == 'cifar10':
-        transform = build_transform(grayscale=grayscale, augment=True)
+        transform = build_transform(grayscale=grayscale, augment=False)
         train_set = datasets.CIFAR10(root=root, train=True, download=True, transform=transform)
         test_set = datasets.CIFAR10(root=root, train=False, download=True, transform=transform)
 
