@@ -7,7 +7,6 @@ import torch
 import random
 import sys
 import wandb
-import os
 import uuid
 
 
@@ -85,9 +84,6 @@ def main():
     dataset_name = config["dataset"]["name"]
     base_exp_name = config.get("experiment_name", "default_exp")
     EXPERIMENT_NAME = f"{dataset_name}_{base_exp_name}"
-    SAVE_DIR = os.path.join("engine/checkpoints", "classical", EXPERIMENT_NAME)
-    CHECKPOINT_DIR = os.path.join(SAVE_DIR, "folds")
-    os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
     with wandb.init(
         project=args.project,
